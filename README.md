@@ -7,9 +7,7 @@ no OpenBao CLI required up front.
 
 ## Run it
 
-    curl -fsSL https://github.com/jwxatl/multipass-gui-vm/archive/refs/heads/main.tar.gz | tar xz
-    cd multipass-gui-vm-main
-    ./setup.sh
+    curl -fsSL https://github.com/jwxatl/multipass-gui-vm/archive/refs/heads/main.tar.gz | tar xz && cd multipass-gui-vm-main && ./setup.sh
 
 The script drives every step, prompting you where it needs you:
 
