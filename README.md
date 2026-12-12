@@ -57,6 +57,7 @@ All overridable via environment variables:
 | SECRET_PATH  | secret/vm-template    | KV v2 secret path              |
 | SECRET_KEY   | pw                    | Key holding the RDP password   |
 | AUTO_INSTALL | 1                     | Auto-install missing tools     |
+| ADVERTISE_ROUTE | 1                   | Advertise VM subnet as a Tailscale route |
 
 Example:
 
@@ -68,6 +69,16 @@ Example:
 
 Open Microsoft Remote Desktop -> add PC -> enter the IP -> user `ubuntu` ->
 password from OpenBao.
+
+## Tailnet access (SSH/RDP from other machines)
+
+setup.sh advertises the VM's subnet as a Tailscale route (set
+ADVERTISE_ROUTE=0 to skip). One-time: approve the route in the Tailscale admin
+console, and enable --accept-routes on the client devices. Then from any
+machine on your tailnet:
+
+    ssh ubuntu@<vm-ip>
+    # or RDP to <vm-ip>:3389
 
 ## Teardown
 

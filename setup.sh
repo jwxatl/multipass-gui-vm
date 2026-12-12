@@ -34,6 +34,10 @@ SECRET_KEY="${SECRET_KEY:-pw}"
 # Set AUTO_INSTALL=0 to skip auto-installing missing tools (they must exist).
 AUTO_INSTALL="${AUTO_INSTALL:-1}"
 
+# Advertise the VM's subnet as a Tailscale route so it's reachable from your
+# whole tailnet (SSH + RDP). Set ADVERTISE_ROUTE=0 to skip.
+ADVERTISE_ROUTE="${ADVERTISE_ROUTE:-1}"
+
 # cloud-init template: used from alongside this script when present; fetched
 # from the repo only when running the script standalone (no local file).
 CLOUD_INIT_URL="${CLOUD_INIT_URL:-https://raw.githubusercontent.com/jwxatl/multipass-gui-vm/main/cloud-init.yaml.tpl}"
@@ -208,3 +212,23 @@ echo "Done. '$VM_NAME' is running."
 echo "Connect with Microsoft Remote Desktop (or 'Windows App') to: $IP"
 echo "  Username: ubuntu"
 echo "  Password: (value in OpenBao at $SECRET_PATH / $SECRET_KEY)"
+
+# --- Tailscale subnet route (reach the VM from the whole tailnet) --------
+if [ "$ADVERTISE_ROUTE" = "1" ] && [ "$IP" != "unknown" ]; then
+  SUBNET="$(printf '%s' "$IP" | awk -F. '{printf "%d.%d.%d.0/24", $1, $2, $3}')"
+  echo
+  echo "Advertising Tailscale subnet route $SUBNET ..."
+  if tailscale set --advertise-routes="$SUBNET" >/dev/null 2>&1; then
+    echo "  Route advertised. One-time steps:"
+    echo "  1. Approve $SUBNET for this machine in the Tailscale admin console"
+    echo "     (or enable auto-approve for the subnet)."
+    echo "  2. On each client device: tailscale up --accept-routes"
+  else
+    echo "  Could not advertise automatically. Run manually:"
+    echo "    tailscale set --advertise-routes=$SUBNET"
+  fi
+  echo
+  echo "From any machine on your tailnet (after the one-time steps):"
+  echo "  SSH:  ssh ubuntu@$IP"
+  echo "  RDP:  $IP:3389"
+fi
