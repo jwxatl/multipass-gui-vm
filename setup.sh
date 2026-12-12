@@ -161,6 +161,11 @@ resolve_bao_addr
 # --- Authenticate to OpenBao --------------------------------------------
 export BAO_ADDR
 if ! bao token lookup >/dev/null 2>&1; then
+  # Clear any stale/corrupt cached token so `bao login` prompts cleanly —
+  # a cached token with non-printable chars makes `bao login` abort instead
+  # of prompting for a fresh one.
+  rm -f "$HOME/.vault-token" "$HOME/.bao-token" 2>/dev/null || true
+  unset VAULT_TOKEN BAO_TOKEN 2>/dev/null || true
   echo "Log in to OpenBao ($BAO_ADDR):"
   bao login || die "OpenBao login failed"
 fi
