@@ -199,7 +199,7 @@ multipass launch "$IMAGE" \
   --memory "$VM_MEM" \
   --disk "$VM_DISK" \
   --cloud-init "$RENDERED" \
-  --timeout 1800
+  --timeout "${TIMEOUT:-3600}"
 
 # --- Report --------------------------------------------------------------
 IP="$(multipass info "$VM_NAME" --format json | jq -r --arg n "$VM_NAME" '.info[$n].ipv4[0] // "unknown"')"

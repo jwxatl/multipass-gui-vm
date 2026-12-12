@@ -1,4 +1,11 @@
 #cloud-config
+bootcmd:
+  # Installing a desktop pulls in NetworkManager, which takes over the wired
+  # interface from systemd-networkd and drops the VM's network mid-provision.
+  # Mask it up front so networking survives the desktop install.
+  - systemctl mask NetworkManager.service
+  - systemctl mask NetworkManager-wait-online.service
+
 package_update: true
 
 packages:
