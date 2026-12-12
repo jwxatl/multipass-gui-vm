@@ -71,7 +71,11 @@ password from OpenBao.
 
 ## Teardown
 
-    multipass delete --purge ubuntu-gui
+    curl -fsSL https://raw.githubusercontent.com/jwxatl/multipass-gui-vm/main/teardown.sh -o teardown.sh && bash teardown.sh
+
+Removes all Multipass instances, the daemon, the Multipass cask, and leftover
+data, so you can re-run setup.sh from a clean state. Keeps Homebrew, Tailscale,
+and the OpenBao CLI.
 
 ## Roadmap (future iterations)
 
