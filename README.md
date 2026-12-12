@@ -19,7 +19,7 @@ The script drives every step, prompting you where it needs you:
    the OpenBao address (e.g. your OpenBao host's `.ts.net` name) and then for
    a login token.
 5. Reads the RDP password from OpenBao, renders cloud-init, launches the Ubuntu
-   VM (default 24.04, 2 CPU, 4G RAM, 20G disk) with a full desktop + xrdp.
+   VM (default 24.04, 2 CPU, 4G RAM, 20G disk) with a lightweight XFCE desktop + xrdp.
 
 Then connect from macOS with Microsoft Remote Desktop (the App Store app, now
 called "Windows App") to the IP it prints — user `ubuntu`, password from
