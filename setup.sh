@@ -28,8 +28,8 @@ VM_MEM="${VM_MEM:-4G}"
 VM_DISK="${VM_DISK:-20G}"
 
 BAO_ADDR="${BAO_ADDR:-http://127.0.0.1:8200}"
-SECRET_PATH="${SECRET_PATH:-secret/multipass}"
-SECRET_KEY="${SECRET_KEY:-xrdp_password}"
+SECRET_PATH="${SECRET_PATH:-secret/vm-template}"
+SECRET_KEY="${SECRET_KEY:-pw}"
 
 # Set AUTO_INSTALL=0 to skip auto-installing missing tools (they must exist).
 AUTO_INSTALL="${AUTO_INSTALL:-1}"

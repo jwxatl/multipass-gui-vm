@@ -40,7 +40,7 @@ the script (Homebrew, Multipass, OpenBao CLI, jq, Tailscale).
 
 Store the RDP password once — use a token that can write:
 
-    bao kv put secret/multipass xrdp_password='replace-me-with-a-strong-password'
+    bao kv put secret/vm-template pw='replace-me-with-a-strong-password'
 
 ## Configuration
 
@@ -54,8 +54,8 @@ All overridable via environment variables:
 | VM_MEM       | 4G                    | Memory                         |
 | VM_DISK      | 20G                   | Disk size                      |
 | BAO_ADDR     | http://127.0.0.1:8200 | OpenBao address                |
-| SECRET_PATH  | secret/multipass      | KV v2 secret path              |
-| SECRET_KEY   | xrdp_password         | Key holding the RDP password   |
+| SECRET_PATH  | secret/vm-template    | KV v2 secret path              |
+| SECRET_KEY   | pw                    | Key holding the RDP password   |
 | AUTO_INSTALL | 1                     | Auto-install missing tools     |
 
 Example:
