@@ -1,71 +1,64 @@
 # multipass-gui-vm
 
-Spin up a repeatable Ubuntu desktop VM on macOS using Canonical Multipass,
-with the RDP password pulled from OpenBao at provision time.
+Spin up a repeatable Ubuntu desktop VM on macOS via Canonical Multipass, with
+the RDP password read from OpenBao at provision time. The whole thing is one
+script that bootstraps a brand-new machine — no git, no Homebrew, no Tailscale,
+no OpenBao CLI required up front.
 
-`clone -> authenticate -> spin up`:
+## Run it
 
-    git clone <this-repo-url>
-    cd multipass-gui-vm
-    ./setup.sh    # installs prereqs if missing, prompts for OpenBao login, launches the VM
-
-## What it does
-
-- Bootstraps itself: on first run it installs Homebrew (if missing), Multipass,
-  the OpenBao CLI, and jq — so it works on a brand-new macOS system.
-- Launches an Ubuntu VM (default: 24.04, 2 CPU, 4G RAM, 20G disk) via Multipass.
-- Inside the VM, cloud-init installs the Ubuntu desktop + xrdp, sets a password
-  on the `ubuntu` user, and starts xrdp.
-- You connect from macOS with Microsoft Remote Desktop to the VM's IP.
-
-## Prerequisites
-
-On a brand-new Mac you only need:
-
-- macOS (built for Apple Silicon; Multipass also runs on Intel/Linux).
-- internet access (to download Homebrew and the packages).
-- your admin password (prompted once, to install Multipass).
-- Microsoft Remote Desktop (free, Mac App Store) to view the desktop.
-
-Set `AUTO_INSTALL=0` if you'd rather install Homebrew/Multipass/OpenBao/jq
-yourself.
-
-## One-time setup
-
-1. Store the RDP password in OpenBao (use YOUR token, which can write; replace
-   the placeholder):
-
-       bao kv put secret/multipass xrdp_password='replace-me-with-a-strong-password'
-
-2. Install Microsoft Remote Desktop from the Mac App Store.
-
-## Usage
-
-    git clone <this-repo-url>
-    cd multipass-gui-vm
-
-    # If you haven't exported a token, setup.sh will prompt `bao login`.
-    # To use remote OpenBao: export BAO_ADDR=https://scrt.jwaix.com (see below).
+    curl -fsSL https://github.com/jwxatl/multipass-gui-vm/archive/refs/heads/main.tar.gz | tar xz
+    cd multipass-gui-vm-main
     ./setup.sh
 
-    # connect: open Microsoft Remote Desktop -> add a PC with the printed IP,
-    # user `ubuntu`, password = the secret from step 1.
+The script drives every step, prompting you where it needs you:
+
+1. Installs Homebrew (if missing) — prompts for your admin password, and may
+   pop an Xcode Command Line Tools license dialog (accept it).
+2. Installs Multipass, the OpenBao CLI (`openbao`), and jq.
+3. Installs Tailscale and walks you through joining your tailnet (browser login).
+4. Connects to OpenBao — local by default; on a fresh machine it prompts for
+   the OpenBao address (e.g. your OpenBao host's `.ts.net` name) and then for
+   a login token.
+5. Reads the RDP password from OpenBao, renders cloud-init, launches the Ubuntu
+   VM (default 24.04, 2 CPU, 4G RAM, 20G disk) with a full desktop + xrdp.
+
+Then connect from macOS with Microsoft Remote Desktop (the App Store app, now
+called "Windows App") to the IP it prints — user `ubuntu`, password from
+OpenBao. (`multipass shell ubuntu-gui` works without any GUI client.)
+
+## The only real prerequisites on a brand-new Mac
+
+- macOS 14+ (Sonoma) — Multipass's floor.
+- internet access.
+- your admin password (for Homebrew + the Multipass installer).
+- an OpenBao token that can read the secret below, and Tailscale access to your
+  OpenBao host.
+
+Everything else is either in macOS base (curl, tar, bash, perl) or installed by
+the script (Homebrew, Multipass, OpenBao CLI, jq, Tailscale).
+
+## One-time setup (on the OpenBao server)
+
+Store the RDP password once — use a token that can write:
+
+    bao kv put secret/multipass xrdp_password='replace-me-with-a-strong-password'
 
 ## Configuration
 
 All overridable via environment variables:
 
-| Variable     | Default               | Purpose                      |
-|--------------|-----------------------|------------------------------|
-| VM_NAME      | ubuntu-gui            | Multipass instance name      |
-| IMAGE        | 24.04                 | Ubuntu image (also `lts`)    |
-| VM_CPUS      | 2                     | vCPUs                        |
-| VM_MEM       | 4G                    | Memory                       |
-| VM_DISK      | 20G                   | Disk size                    |
-| BAO_ADDR     | http://127.0.0.1:8200 | OpenBao address              |
-| SECRET_PATH  | secret/multipass      | KV v2 secret path            |
-| SECRET_KEY   | xrdp_password         | Key holding the RDP password |
-| AUTO_INSTALL | 1                     | Auto-install missing tools   |
+| Variable     | Default               | Purpose                        |
+|--------------|-----------------------|--------------------------------|
+| VM_NAME      | ubuntu-gui            | Multipass instance name        |
+| IMAGE        | 24.04                 | Ubuntu image (also `lts`)      |
+| VM_CPUS      | 2                     | vCPUs                          |
+| VM_MEM       | 4G                    | Memory                         |
+| VM_DISK      | 20G                   | Disk size                      |
+| BAO_ADDR     | http://127.0.0.1:8200 | OpenBao address                |
+| SECRET_PATH  | secret/multipass      | KV v2 secret path              |
+| SECRET_KEY   | xrdp_password         | Key holding the RDP password   |
+| AUTO_INSTALL | 1                     | Auto-install missing tools     |
 
 Example:
 
@@ -77,14 +70,6 @@ Example:
 
 Open Microsoft Remote Desktop -> add PC -> enter the IP -> user `ubuntu` ->
 password from OpenBao.
-
-## Remote OpenBao (scrt.jwaix.com)
-
-The default `BAO_ADDR` is local. To use the Cloudflare Access-fronted endpoint,
-set `BAO_ADDR=https://scrt.jwaix.com` and provide the Cloudflare Access
-service-token headers (`CF-Access-Client-Id` / `CF-Access-Client-Secret`) plus a
-valid OpenBao token. On the Mac where OpenBao runs, the local address is simpler
-and needs no Cloudflare Access.
 
 ## Teardown
 

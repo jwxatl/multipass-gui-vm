@@ -2,12 +2,22 @@
 set -euo pipefail
 
 # ============================================================================
-# Spin up a repeatable Ubuntu GUI VM with Multipass + OpenBao-backed password.
+# Bootstrap + provision a repeatable Ubuntu GUI VM on macOS via Multipass.
 #
-# Bootstraps Homebrew, Multipass, the OpenBao CLI and jq if they are missing,
-# so it works on a brand-new macOS system. The RDP password is read from
-# OpenBao at provision time and injected into cloud-init; no secret is ever
-# committed to this repo.
+# Designed for a brand-new machine: no git, no Homebrew, no Multipass, no
+# Tailscale, no OpenBao CLI required. The script installs and drives all of it,
+# walking you through each interactive step (admin password, Tailscale login,
+# OpenBao login). The RDP password is read from OpenBao at provision time and
+# injected into cloud-init — no secret is ever committed.
+#
+# Run it by downloading the repo and executing the script:
+#
+#   curl -fsSL https://github.com/<owner>/multipass-gui-vm/archive/refs/heads/main.tar.gz | tar xz
+#   cd multipass-gui-vm-main
+#   ./setup.sh
+#
+# (Download-then-run, NOT `curl | bash`, because this script needs your
+# interactive input for Tailscale and OpenBao login.)
 # ============================================================================
 
 # --- Config (override via env vars) -------------------------------------
@@ -24,17 +34,18 @@ SECRET_KEY="${SECRET_KEY:-xrdp_password}"
 # Set AUTO_INSTALL=0 to skip auto-installing missing tools (they must exist).
 AUTO_INSTALL="${AUTO_INSTALL:-1}"
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-TPL="$SCRIPT_DIR/cloud-init.yaml.tpl"
+# cloud-init template: used from alongside this script when present; fetched
+# from the repo only when running the script standalone (no local file).
+CLOUD_INIT_URL="${CLOUD_INIT_URL:-https://raw.githubusercontent.com/jwxatl/multipass-gui-vm/main/cloud-init.yaml.tpl}"
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd || pwd)"
 TMPDIR_RENDER="$(mktemp -d)"
 RENDERED="$TMPDIR_RENDER/cloud-init.yaml"
 
 die() { echo "ERROR: $*" >&2; exit 1; }
-
-# Never leave the rendered file (contains the plaintext password) behind.
 trap 'rm -rf "$TMPDIR_RENDER"' EXIT
 
-# --- Bootstrap prerequisites ---------------------------------------------
+# --- Homebrew ------------------------------------------------------------
 setup_brew() {
   command -v brew >/dev/null 2>&1 && return 0
   local b
@@ -44,7 +55,8 @@ setup_brew() {
       return 0
     fi
   done
-  echo "Homebrew not found — installing it now (this prompts for your password)."
+  echo "Homebrew not found — installing it now (prompts for your password, and may"
+  echo "pop an Xcode Command Line Tools license dialog — accept it)."
   /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
   for b in /opt/homebrew/bin/brew /usr/local/bin/brew; do
     if [ -x "$b" ]; then
@@ -66,6 +78,72 @@ need() { # need <cmd> <brew-pkg> [cask]
   fi
 }
 
+# --- Tailscale -----------------------------------------------------------
+find_tailscale() {
+  local c
+  for c in tailscale /usr/local/bin/tailscale /opt/homebrew/bin/tailscale "/Applications/Tailscale.app/Contents/MacOS/Tailscale"; do
+    command -v "$c" >/dev/null 2>&1 && { command -v "$c"; return 0; }
+  done
+  return 1
+}
+
+ensure_tailscale() {
+  local TS pid i
+  if ! TS="$(find_tailscale)"; then
+    if [ "$AUTO_INSTALL" = "1" ]; then
+      echo "-> installing Tailscale ..."
+      brew install --cask tailscale || die "failed to install Tailscale"
+      open -a Tailscale 2>/dev/null || true
+      for i in $(seq 1 30); do TS="$(find_tailscale)" && break; sleep 2; done
+    fi
+    TS="$(find_tailscale)" || die "Tailscale not found (AUTO_INSTALL=0 skips auto-install)."
+  fi
+
+  # Make sure the app/daemon is running.
+  [ -d "/Applications/Tailscale.app" ] && open -a Tailscale 2>/dev/null || true
+  for i in $(seq 1 30); do "$TS" status --json >/dev/null 2>&1 && break; sleep 2; done
+
+  if "$TS" status --json 2>/dev/null | jq -e '.Self.UserID != null' >/dev/null 2>&1; then
+    echo "Tailscale: connected."
+    return 0
+  fi
+
+  echo
+  echo "Tailscale login required. A browser window will open — log in there, then"
+  echo "come back; this script waits for you."
+  echo
+  "$TS" up &
+  pid=$!
+  for i in $(seq 1 90); do
+    if "$TS" status --json 2>/dev/null | jq -e '.Self.UserID != null' >/dev/null 2>&1; then
+      wait "$pid" 2>/dev/null || true
+      echo "Tailscale: connected."
+      return 0
+    fi
+    sleep 2
+  done
+  kill "$pid" 2>/dev/null || true
+  die "Timed out waiting for Tailscale login. Run 'tailscale up' manually, then re-run."
+}
+
+# --- OpenBao address -----------------------------------------------------
+resolve_bao_addr() {
+  if curl -fsS -m 5 "$BAO_ADDR/v1/sys/health" >/dev/null 2>&1; then
+    return 0
+  fi
+  echo "No OpenBao reachable at $BAO_ADDR."
+  echo "On a fresh machine, reach your OpenBao over Tailscale, e.g."
+  echo "  https://<your-openbao-host>.ts.net"
+  read -rp "Enter the OpenBao address (leave blank to keep $BAO_ADDR): " entered
+  [ -n "$entered" ] && BAO_ADDR="$entered"
+  curl -fsS -m 5 "$BAO_ADDR/v1/sys/health" >/dev/null 2>&1 \
+    || die "OpenBao not reachable at $BAO_ADDR. Check the address and that Tailscale is connected."
+}
+
+# ============================================================================
+# Main
+# ============================================================================
+
 if [ "$AUTO_INSTALL" = "1" ]; then
   setup_brew
   need multipass multipass cask   # .pkg installer — prompts for your sudo password
@@ -73,14 +151,17 @@ if [ "$AUTO_INSTALL" = "1" ]; then
   need jq        jq
 fi
 
-for c in multipass bao jq perl; do
+for c in multipass bao jq perl curl; do
   command -v "$c" >/dev/null 2>&1 || die "'$c' not found (AUTO_INSTALL=0 skips auto-install)."
 done
+
+ensure_tailscale
+resolve_bao_addr
 
 # --- Authenticate to OpenBao --------------------------------------------
 export BAO_ADDR
 if ! bao token lookup >/dev/null 2>&1; then
-  echo "Not authenticated to OpenBao ($BAO_ADDR). Log in now:"
+  echo "Log in to OpenBao ($BAO_ADDR):"
   bao login || die "OpenBao login failed"
 fi
 
@@ -88,6 +169,14 @@ fi
 PASSWORD="$(bao kv get -format=json "$SECRET_PATH" 2>/dev/null \
   | jq -r --arg k "$SECRET_KEY" '.data.data[$k] // empty')"
 [ -n "$PASSWORD" ] || die "secret '$SECRET_PATH' has no key '$SECRET_KEY'. Create it with: bao kv put $SECRET_PATH $SECRET_KEY='<password>'"
+
+# --- Resolve the cloud-init template --------------------------------------
+TPL="$SCRIPT_DIR/cloud-init.yaml.tpl"
+if [ ! -f "$TPL" ]; then
+  echo "Fetching cloud-init template ..."
+  curl -fsSL "$CLOUD_INIT_URL" -o "$TMPDIR_RENDER/cloud-init.yaml.tpl" || die "could not fetch cloud-init template"
+  TPL="$TMPDIR_RENDER/cloud-init.yaml.tpl"
+fi
 
 # --- Render cloud-init from the template (password via env, not argv) ----
 PERL_PASSWORD="$PASSWORD" perl -pe 's/__XDRP_PASSWORD__/$ENV{PERL_PASSWORD}/g' "$TPL" > "$RENDERED"
@@ -111,6 +200,6 @@ multipass launch "$IMAGE" \
 IP="$(multipass info "$VM_NAME" --format json | jq -r --arg n "$VM_NAME" '.info[$n].ipv4[0] // "unknown"')"
 echo
 echo "Done. '$VM_NAME' is running."
-echo "Connect with Microsoft Remote Desktop to: $IP"
+echo "Connect with Microsoft Remote Desktop (or 'Windows App') to: $IP"
 echo "  Username: ubuntu"
 echo "  Password: (value in OpenBao at $SECRET_PATH / $SECRET_KEY)"
