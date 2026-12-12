@@ -1,0 +1,4 @@
+# rendered cloud-init contains the plaintext RDP password - never commit
+cloud-init.yaml
+*.rendered
+.DS_Store
