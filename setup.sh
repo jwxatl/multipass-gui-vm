@@ -167,7 +167,7 @@ if ! bao token lookup >/dev/null 2>&1; then
   rm -f "$HOME/.vault-token" "$HOME/.bao-token" 2>/dev/null || true
   unset VAULT_TOKEN BAO_TOKEN 2>/dev/null || true
   echo "Log in to OpenBao ($BAO_ADDR):"
-  bao login || die "OpenBao login failed"
+  bao login -no-print || die "OpenBao login failed"
 fi
 
 # --- Read the RDP password from OpenBao ----------------------------------
