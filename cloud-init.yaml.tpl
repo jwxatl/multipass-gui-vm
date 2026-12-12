@@ -13,7 +13,7 @@ chpasswd:
 # over the wired interface from systemd-networkd and drop the network mid-
 # provision. XFCE + xrdp don't touch the network stack.
 runcmd:
-  - DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends xfce4 xrdp
+  - DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends xfce4 xrdp xorgxrdp xorg
   # Tell xrdp to start an XFCE session. Written here (not via write_files)
   # because the ubuntu user doesn't exist yet when write_files runs.
   - sh -c 'echo startxfce4 > /home/ubuntu/.xsession && chown ubuntu:ubuntu /home/ubuntu/.xsession && chmod 755 /home/ubuntu/.xsession'
