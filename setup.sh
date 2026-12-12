@@ -1,9 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Spin up a repeatable Ubuntu GUI VM with Multipass.
-# The RDP password is read from OpenBao at provision time and injected into
-# cloud-init, so no secret is ever committed to this repo.
+# ============================================================================
+# Spin up a repeatable Ubuntu GUI VM with Multipass + OpenBao-backed password.
+#
+# Bootstraps Homebrew, Multipass, the OpenBao CLI and jq if they are missing,
+# so it works on a brand-new macOS system. The RDP password is read from
+# OpenBao at provision time and injected into cloud-init; no secret is ever
+# committed to this repo.
+# ============================================================================
 
 # --- Config (override via env vars) -------------------------------------
 VM_NAME="${VM_NAME:-ubuntu-gui}"
@@ -16,6 +21,9 @@ BAO_ADDR="${BAO_ADDR:-http://127.0.0.1:8200}"
 SECRET_PATH="${SECRET_PATH:-secret/multipass}"
 SECRET_KEY="${SECRET_KEY:-xrdp_password}"
 
+# Set AUTO_INSTALL=0 to skip auto-installing missing tools (they must exist).
+AUTO_INSTALL="${AUTO_INSTALL:-1}"
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TPL="$SCRIPT_DIR/cloud-init.yaml.tpl"
 TMPDIR_RENDER="$(mktemp -d)"
@@ -26,11 +34,48 @@ die() { echo "ERROR: $*" >&2; exit 1; }
 # Never leave the rendered file (contains the plaintext password) behind.
 trap 'rm -rf "$TMPDIR_RENDER"' EXIT
 
-# --- Prereqs ------------------------------------------------------------
-command -v multipass >/dev/null 2>&1 || die "multipass not found. Install: brew install --cask multipass"
-command -v bao        >/dev/null 2>&1 || die "bao (OpenBao CLI) not found."
-command -v jq         >/dev/null 2>&1 || die "jq not found."
-command -v python3    >/dev/null 2>&1 || die "python3 not found."
+# --- Bootstrap prerequisites ---------------------------------------------
+setup_brew() {
+  command -v brew >/dev/null 2>&1 && return 0
+  local b
+  for b in /opt/homebrew/bin/brew /usr/local/bin/brew; do
+    if [ -x "$b" ]; then
+      eval "$("$b" shellenv)"
+      return 0
+    fi
+  done
+  echo "Homebrew not found — installing it now (this prompts for your password)."
+  /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+  for b in /opt/homebrew/bin/brew /usr/local/bin/brew; do
+    if [ -x "$b" ]; then
+      eval "$("$b" shellenv)"
+      return 0
+    fi
+  done
+  die "Homebrew install did not complete. Install it manually and re-run."
+}
+
+need() { # need <cmd> <brew-pkg> [cask]
+  local cmd="$1" pkg="$2" mode="${3:-}"
+  command -v "$cmd" >/dev/null 2>&1 && return 0
+  echo "-> installing $pkg ..."
+  if [ "$mode" = cask ]; then
+    brew install --cask "$pkg" || die "failed to install cask $pkg"
+  else
+    brew install "$pkg" || die "failed to install $pkg"
+  fi
+}
+
+if [ "$AUTO_INSTALL" = "1" ]; then
+  setup_brew
+  need multipass multipass cask   # .pkg installer — prompts for your sudo password
+  need bao       openbao          # formula that provides the `bao` CLI
+  need jq        jq
+fi
+
+for c in multipass bao jq perl; do
+  command -v "$c" >/dev/null 2>&1 || die "'$c' not found (AUTO_INSTALL=0 skips auto-install)."
+done
 
 # --- Authenticate to OpenBao --------------------------------------------
 export BAO_ADDR
@@ -45,12 +90,7 @@ PASSWORD="$(bao kv get -format=json "$SECRET_PATH" 2>/dev/null \
 [ -n "$PASSWORD" ] || die "secret '$SECRET_PATH' has no key '$SECRET_KEY'. Create it with: bao kv put $SECRET_PATH $SECRET_KEY='<password>'"
 
 # --- Render cloud-init from the template (password via env, not argv) ----
-XDRP_PASSWORD="$PASSWORD" python3 - <<'PY'
-import os, sys
-tpl = open(os.environ["TPL"], encoding="utf-8").read()
-out = tpl.replace("__XDRP_PASSWORD__", os.environ["XDRP_PASSWORD"])
-open(os.environ["RENDERED"], "w", encoding="utf-8").write(out)
-PY
+PERL_PASSWORD="$PASSWORD" perl -pe 's/__XDRP_PASSWORD__/$ENV{PERL_PASSWORD}/g' "$TPL" > "$RENDERED"
 
 # --- Launch --------------------------------------------------------------
 if multipass info "$VM_NAME" >/dev/null 2>&1; then

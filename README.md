@@ -7,11 +7,12 @@ with the RDP password pulled from OpenBao at provision time.
 
     git clone <this-repo-url>
     cd multipass-gui-vm
-    bao login            # authenticate to OpenBao
-    ./setup.sh           # reads the secret, renders cloud-init, launches the VM
+    ./setup.sh    # installs prereqs if missing, prompts for OpenBao login, launches the VM
 
 ## What it does
 
+- Bootstraps itself: on first run it installs Homebrew (if missing), Multipass,
+  the OpenBao CLI, and jq — so it works on a brand-new macOS system.
 - Launches an Ubuntu VM (default: 24.04, 2 CPU, 4G RAM, 20G disk) via Multipass.
 - Inside the VM, cloud-init installs the Ubuntu desktop + xrdp, sets a password
   on the `ubuntu` user, and starts xrdp.
@@ -19,56 +20,52 @@ with the RDP password pulled from OpenBao at provision time.
 
 ## Prerequisites
 
+On a brand-new Mac you only need:
+
 - macOS (built for Apple Silicon; Multipass also runs on Intel/Linux).
-- `multipass` — `brew install --cask multipass` (installs a system daemon; needs
-  your admin password).
-- `bao` (OpenBao CLI).
-- `jq` and `python3` (both present on macOS / with CommandLineTools).
+- internet access (to download Homebrew and the packages).
+- your admin password (prompted once, to install Multipass).
 - Microsoft Remote Desktop (free, Mac App Store) to view the desktop.
+
+Set `AUTO_INSTALL=0` if you'd rather install Homebrew/Multipass/OpenBao/jq
+yourself.
 
 ## One-time setup
 
-1. Install Multipass:
-
-       brew install --cask multipass
-
-2. Store the RDP password in OpenBao (use YOUR token, which can write; replace
+1. Store the RDP password in OpenBao (use YOUR token, which can write; replace
    the placeholder):
 
        bao kv put secret/multipass xrdp_password='replace-me-with-a-strong-password'
 
-3. Install Microsoft Remote Desktop from the Mac App Store.
+2. Install Microsoft Remote Desktop from the Mac App Store.
 
 ## Usage
-
-From a clean machine:
 
     git clone <this-repo-url>
     cd multipass-gui-vm
 
-    # authenticate to OpenBao (or: export BAO_TOKEN=... BAO_ADDR=...)
-    bao login
-
-    # spin up the VM
+    # If you haven't exported a token, setup.sh will prompt `bao login`.
+    # To use remote OpenBao: export BAO_ADDR=https://scrt.jwaix.com (see below).
     ./setup.sh
 
     # connect: open Microsoft Remote Desktop -> add a PC with the printed IP,
-    # user `ubuntu`, password = the secret from step 2.
+    # user `ubuntu`, password = the secret from step 1.
 
 ## Configuration
 
 All overridable via environment variables:
 
-| Variable    | Default               | Purpose                      |
-|-------------|-----------------------|------------------------------|
-| VM_NAME     | ubuntu-gui            | Multipass instance name      |
-| IMAGE       | 24.04                 | Ubuntu image (also `lts`)    |
-| VM_CPUS     | 2                     | vCPUs                        |
-| VM_MEM      | 4G                    | Memory                       |
-| VM_DISK     | 20G                   | Disk size                    |
-| BAO_ADDR    | http://127.0.0.1:8200 | OpenBao address              |
-| SECRET_PATH | secret/multipass      | KV v2 secret path            |
-| SECRET_KEY  | xrdp_password         | Key holding the RDP password |
+| Variable     | Default               | Purpose                      |
+|--------------|-----------------------|------------------------------|
+| VM_NAME      | ubuntu-gui            | Multipass instance name      |
+| IMAGE        | 24.04                 | Ubuntu image (also `lts`)    |
+| VM_CPUS      | 2                     | vCPUs                        |
+| VM_MEM       | 4G                    | Memory                       |
+| VM_DISK      | 20G                   | Disk size                    |
+| BAO_ADDR     | http://127.0.0.1:8200 | OpenBao address              |
+| SECRET_PATH  | secret/multipass      | KV v2 secret path            |
+| SECRET_KEY   | xrdp_password         | Key holding the RDP password |
+| AUTO_INSTALL | 1                     | Auto-install missing tools   |
 
 Example:
 
@@ -95,7 +92,6 @@ and needs no Cloudflare Access.
 
 ## Roadmap (future iterations)
 
-- Publish a pre-built template VM image so the desktop is preinstalled (faster
-  launches).
+- Pre-built template VM image so the desktop is preinstalled (faster launches).
 - Auto-create the secret if missing (needs a write-capable OpenBao token).
 - Terraform / Ansible versions for plan/apply and fleet management.
