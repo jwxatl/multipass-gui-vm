@@ -33,6 +33,13 @@ TEMPLATE_IMAGE="${TEMPLATE_IMAGE:-}"  # remote image name/URL — skips cloud-in
 SHARED_DIR="${SHARED_DIR:-}"          # Mac folder to mount into the VM (empty = none)
 MOUNT_TYPE="${MOUNT_TYPE:-native}"    # native (fast, one restart) | classic
 
+# OpenBao machine identity (AppRole) for the VM. Set both ROLE_ID and SECRET_ID
+# to install the bao agent in the VM (auto-auth, keeps a fresh token); empty = skip.
+VM_BAO_ADDR="${VM_BAO_ADDR:-https://macbook-air-m1.tail4d2327.ts.net}"  # tailnet route
+VM_BAO_ROLE_ID="${VM_BAO_ROLE_ID:-}"
+VM_BAO_SECRET_ID="${VM_BAO_SECRET_ID:-}"
+BAO_VERSION="${BAO_VERSION:-2.7.3}"   # OpenBao client version to install in the VM
+
 CLOUD_INIT_URL="${CLOUD_INIT_URL:-https://raw.githubusercontent.com/jwxatl/multipass-gui-vm/main/cloud-init.yaml.tpl}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd || pwd)"
@@ -62,6 +69,17 @@ askv() {
   [ -n "$default" ] && shown=" ${C_DIM}[$default]${C_RESET}"
   printf '   %s%s%s%s: ' "${C_BOLD}" "$text" "${C_RESET}" "$shown"
   IFS= read -r ans
+  [ -z "$ans" ] && ans="$default"
+  printf -v "$var" '%s' "$ans"
+}
+
+# ask_secret <var-name> <prompt> <default> — like askv but hides input (secrets).
+ask_secret() {
+  local var="$1" text="$2" default="$3" shown='' ans
+  [ -n "$default" ] && shown=" ${C_DIM}[set]${C_RESET}"
+  printf '   %s%s%s%s: ' "${C_BOLD}" "$text" "${C_RESET}" "$shown"
+  IFS= read -rs ans
+  printf '\n'
   [ -z "$ans" ] && ans="$default"
   printf -v "$var" '%s' "$ans"
 }
@@ -235,6 +253,84 @@ mount_shared() {
   ok "Mounted at /home/ubuntu/Shared"
 }
 
+# --- OpenBao agent in the VM (AppRole auto-auth) --------------------------
+# Installs the bao client, drops an agent config that logs in with AppRole and
+# keeps a fresh token at /var/run/veemer/bao-token (renews + re-authenticates
+# automatically). Needs the tailnet up, so it's called after join_vm_tailscale.
+setup_openbao_agent() {
+  [ -n "$VM_BAO_ROLE_ID" ] && [ -n "$VM_BAO_SECRET_ID" ] || { info "Skipping OpenBao agent (VM_BAO_ROLE_ID/VM_BAO_SECRET_ID not set)."; return 0; }
+
+  local i
+  step "Installing OpenBao client in the VM"
+  multipass exec "$VM_NAME" -- bash -c "curl -fsSL -o /tmp/bao.tar.gz 'https://github.com/openbao/openbao/releases/download/v${BAO_VERSION}/openbao_${BAO_VERSION}_linux_arm64.tar.gz' && sudo tar -xzf /tmp/bao.tar.gz -C /usr/local/bin bao && rm -f /tmp/bao.tar.gz" \
+    || die "failed to install bao in the VM"
+  multipass exec "$VM_NAME" -- bao version >/dev/null 2>&1 || die "bao binary not functional in the VM"
+
+  # Credentials — written to temp files and transferred so the secret never
+  # appears on a command line.
+  printf '%s' "$VM_BAO_ROLE_ID"   > "$TMPDIR_RENDER/role-id"
+  printf '%s' "$VM_BAO_SECRET_ID" > "$TMPDIR_RENDER/secret-id"
+  chmod 600 "$TMPDIR_RENDER/secret-id"
+  multipass transfer "$TMPDIR_RENDER/role-id"   "$VM_NAME:/tmp/role-id"
+  multipass transfer "$TMPDIR_RENDER/secret-id" "$VM_NAME:/tmp/secret-id"
+  multipass exec "$VM_NAME" -- bash -c 'sudo mkdir -p /etc/veemer && sudo install -m 0644 /tmp/role-id /etc/veemer/role-id && sudo install -m 0600 /tmp/secret-id /etc/veemer/secret-id && rm -f /tmp/role-id /tmp/secret-id'
+
+  # Agent config (the top-level block is still named `vault`, not `openbao`).
+  cat > "$TMPDIR_RENDER/bao-agent.hcl" <<EOF
+vault {
+  address = "$VM_BAO_ADDR"
+}
+
+auto_auth {
+  method "approle" {
+    config = {
+      role_id_file_path   = "/etc/veemer/role-id"
+      secret_id_file_path = "/etc/veemer/secret-id"
+    }
+  }
+
+  sink "file" {
+    config = {
+      path = "/var/run/veemer/bao-token"
+    }
+  }
+}
+EOF
+
+  cat > "$TMPDIR_RENDER/bao-agent.service" <<'EOF'
+[Unit]
+Description=OpenBao Agent (auto-auth)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStartPre=/bin/mkdir -p /var/run/veemer
+ExecStart=/usr/local/bin/bao agent -config=/etc/veemer/bao-agent.hcl
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+  multipass transfer "$TMPDIR_RENDER/bao-agent.hcl"    "$VM_NAME:/tmp/bao-agent.hcl"
+  multipass transfer "$TMPDIR_RENDER/bao-agent.service" "$VM_NAME:/tmp/bao-agent.service"
+  multipass exec "$VM_NAME" -- bash -c 'sudo install -m 0644 /tmp/bao-agent.hcl /etc/veemer/bao-agent.hcl && sudo install -m 0644 /tmp/bao-agent.service /etc/systemd/system/bao-agent.service && rm -f /tmp/bao-agent.hcl /tmp/bao-agent.service && sudo systemctl daemon-reload && sudo systemctl enable bao-agent'
+
+  step "Starting the OpenBao agent"
+  multipass exec "$VM_NAME" -- sudo systemctl start bao-agent
+  for i in $(seq 1 15); do
+    if multipass exec "$VM_NAME" -- test -s /var/run/veemer/bao-token 2>/dev/null; then break; fi
+    sleep 2
+  done
+
+  if multipass exec "$VM_NAME" -- test -s /var/run/veemer/bao-token 2>/dev/null; then
+    ok "OpenBao agent logged in; token refreshed at /var/run/veemer/bao-token"
+  else
+    warn "Agent hasn't produced a token yet — check: multipass exec $VM_NAME -- journalctl -u bao-agent -n 20"
+  fi
+}
+
 # --- OpenBao address -----------------------------------------------------
 resolve_bao_addr() {
   if curl -fsS -m 5 "$BAO_ADDR/v1/sys/health" >/dev/null 2>&1; then
@@ -275,6 +371,15 @@ if [ -t 0 ]; then
       askv MOUNT_TYPE "  Mount type — native (fast, one restart) or classic (no restart)" "${MOUNT_TYPE:-native}"
       ;;
     *) SHARED_DIR=""; ;;
+  esac
+
+  askv BAO_YN "Set up OpenBao machine identity (AppRole agent) in the VM" "n"
+  case "$BAO_YN" in
+    y|Y|yes|YES)
+      askv VM_BAO_ROLE_ID "  AppRole role ID" "$VM_BAO_ROLE_ID"
+      ask_secret VM_BAO_SECRET_ID "  AppRole secret ID" "$VM_BAO_SECRET_ID"
+      ;;
+    *) VM_BAO_ROLE_ID=""; VM_BAO_SECRET_ID=""; ;;
   esac
 else
   info "Non-interactive run — using configured/default values."
@@ -348,6 +453,9 @@ fi
 if [ "$TAILSCALE_JOIN" = "1" ]; then
   join_vm_tailscale
 fi
+
+# --- OpenBao agent in the VM (needs the tailnet up) -----------------------
+setup_openbao_agent
 
 # --- Summary -------------------------------------------------------------
 IP="$(multipass info "$VM_NAME" --format json | jq -r --arg n "$VM_NAME" '.info[$n].ipv4[0] // "unknown"')"

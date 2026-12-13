@@ -23,6 +23,8 @@ The script drives every step, prompting you where it needs you:
    (lightweight XFCE desktop + xrdp + Firefox).
 7. Installs Tailscale inside the VM and joins it to your tailnet as its own
    node (browser login), so it's reachable by MagicDNS from any device.
+8. (optional) Sets up an OpenBao agent in the VM — an AppRole machine identity
+   that keeps a fresh token, so the VM can read secrets at runtime.
 
 Then connect with Microsoft Remote Desktop ("Windows App") to the address it
 prints — user `ubuntu`, password from OpenBao.
@@ -64,6 +66,10 @@ defaults; when run without a terminal, they're used verbatim):
 | TEMPLATE_IMAGE | (empty)               | Remote image name/URL — skips cloud-init when set |
 | SHARED_DIR     | (empty)               | Mac folder to mount into the VM (empty = none) |
 | MOUNT_TYPE     | native                | Shared mount: native (fast, one restart) or classic |
+| VM_BAO_ADDR    | https://macbook-air-m1.tail4d2327.ts.net | OpenBao over the tailnet (for the agent) |
+| VM_BAO_ROLE_ID | (empty)               | AppRole role-id — set with SECRET_ID to enable the agent |
+| VM_BAO_SECRET_ID | (empty)             | AppRole secret-id — set with ROLE_ID to enable the agent |
+| BAO_VERSION    | 2.7.3                 | OpenBao client version installed in the VM |
 
 Example:
 
@@ -89,6 +95,27 @@ regular tailnet node reachable by MagicDNS from any device on your tailnet.
 If you choose a shared folder, it's mounted at /home/ubuntu/Shared inside the
 VM. Native mounts (default) are faster but need the VM briefly restarted;
 classic mounts work without a restart.
+
+## OpenBao agent (machine identity)
+
+Optionally, the Veemer installs an OpenBao agent in the VM that logs in with an
+AppRole (role-id + secret-id) and keeps a fresh token at
+/var/run/veemer/bao-token — renewing and re-authenticating automatically, so
+the VM can read secrets at runtime without a long-lived static token.
+
+One-time, on the OpenBao server (needs a write-capable token):
+
+    bao auth enable approle
+    bao policy write vm-read - <<'EOF'
+    path "secret/data/vm-template" { capabilities = ["read"] }
+    EOF
+    bao write auth/approle/role/vm-role token_policies=vm-read
+    bao read   auth/approle/role/vm-role/role-id      # -> VM_BAO_ROLE_ID
+    bao write -f auth/approle/role/vm-role/secret-id  # -> VM_BAO_SECRET_ID
+
+Then run the Veemer with both set (or answer yes to the prompt). The agent talks
+to OpenBao over the tailnet (VM_BAO_ADDR), not the Cloudflare-Access-fronted
+scrt.jwaix.com.
 
 ## Teardown
 
