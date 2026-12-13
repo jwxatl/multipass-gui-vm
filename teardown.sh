@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # ============================================================================
-# Teardown: remove the Multipass VM stack so setup.sh can be re-run from a
+# Teardown: remove the Multipass VM stack so veemer.sh can be re-run from a
 # clean state. Keeps Homebrew, Tailscale, and the OpenBao CLI — this only
 # tears down Multipass (instances, daemon, cask, leftover data) plus any cached
 # OpenBao token.
@@ -44,4 +44,4 @@ rm -f "$HOME/.vault-token" "$HOME/.bao-token" 2>/dev/null || true
 
 echo
 echo "Teardown complete. Start over with:"
-echo "  curl -fsSL https://github.com/jwxatl/multipass-gui-vm/archive/refs/heads/main.tar.gz | tar xz && cd multipass-gui-vm-main && ./setup.sh"
+echo "  curl -fsSL https://github.com/jwxatl/multipass-gui-vm/archive/refs/heads/main.tar.gz | tar xz && cd multipass-gui-vm-main && ./veemer.sh"
