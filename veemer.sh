@@ -373,14 +373,12 @@ if [ -t 0 ]; then
     *) SHARED_DIR=""; ;;
   esac
 
-  askv BAO_YN "Set up OpenBao machine identity (AppRole agent) in the VM" "n"
-  case "$BAO_YN" in
-    y|Y|yes|YES)
-      askv VM_BAO_ROLE_ID "  AppRole role ID" "$VM_BAO_ROLE_ID"
-      ask_secret VM_BAO_SECRET_ID "  AppRole secret ID" "$VM_BAO_SECRET_ID"
-      ;;
-    *) VM_BAO_ROLE_ID=""; VM_BAO_SECRET_ID=""; ;;
-  esac
+  askv VM_BAO_ROLE_ID "AppRole role ID (blank to skip the OpenBao agent)" "$VM_BAO_ROLE_ID"
+  if [ -n "$VM_BAO_ROLE_ID" ]; then
+    ask_secret VM_BAO_SECRET_ID "AppRole secret ID" "$VM_BAO_SECRET_ID"
+  else
+    VM_BAO_SECRET_ID=""
+  fi
 else
   info "Non-interactive run — using configured/default values."
 fi

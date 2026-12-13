@@ -113,9 +113,9 @@ One-time, on the OpenBao server (needs a write-capable token):
     bao read   auth/approle/role/vm-role/role-id      # -> VM_BAO_ROLE_ID
     bao write -f auth/approle/role/vm-role/secret-id  # -> VM_BAO_SECRET_ID
 
-Then run the Veemer with both set (or answer yes to the prompt). The agent talks
-to OpenBao over the tailnet (VM_BAO_ADDR), not the Cloudflare-Access-fronted
-scrt.jwaix.com.
+Then run the Veemer and enter them at the prompt (or set VM_BAO_ROLE_ID /
+VM_BAO_SECRET_ID). The agent talks to OpenBao over the tailnet (VM_BAO_ADDR),
+not the Cloudflare-Access-fronted scrt.jwaix.com.
 
 ## Teardown
 
