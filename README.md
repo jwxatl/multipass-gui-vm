@@ -20,7 +20,7 @@ The script drives every step, prompting you where it needs you:
 5. Connects to OpenBao — local by default; on a fresh machine it prompts for
    the OpenBao address (e.g. your OpenBao host's `.ts.net` name) and a token.
 6. Reads the RDP password from OpenBao, renders cloud-init, launches the VM
-   (lightweight XFCE desktop + xrdp).
+   (lightweight XFCE desktop + xrdp + Firefox).
 7. Installs Tailscale inside the VM and joins it to your tailnet as its own
    node (browser login), so it's reachable by MagicDNS from any device.
 

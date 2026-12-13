@@ -7,6 +7,20 @@ chpasswd:
   list:
     - ubuntu:__XDRP_PASSWORD__
 
+# Firefox menu launcher (the binary itself is installed in runcmd below).
+write_files:
+  - path: /usr/share/applications/firefox.desktop
+    content: |
+      [Desktop Entry]
+      Name=Firefox
+      Comment=Browse the web
+      Exec=/opt/firefox/firefox %u
+      Icon=/opt/firefox/browser/chrome/icons/default/default128.png
+      Terminal=false
+      Type=Application
+      Categories=Network;WebBrowser;
+      StartupNotify=true
+
 # Install a lightweight desktop (XFCE) + xrdp.
 # --no-install-recommends is what keeps the VM's network alive: the full GNOME
 # desktop (ubuntu-desktop) pulls NetworkManager + systemd-resolved, which take
@@ -26,3 +40,10 @@ runcmd:
   - systemctl enable xrdp-sesman
   - systemctl restart xrdp
   - systemctl restart xrdp-sesman
+  # Firefox: Mozilla's official arm64 tarball (Ubuntu's snap firefox is flaky
+  # in VMs, and Google Chrome has no arm64 Linux build). libasound2t64 is the
+  # audio lib Firefox links against; --no-install-recommends didn't pull it in.
+  - DEBIAN_FRONTEND=noninteractive apt-get install -y libasound2t64
+  - sh -c 'curl -fsSL -o /tmp/firefox.tar.xz "https://download.mozilla.org/?product=firefox-latest-ssl&os=linux64-aarch64&lang=en-US" && tar -xJf /tmp/firefox.tar.xz -C /opt && ln -sf /opt/firefox/firefox /usr/local/bin/firefox && rm -f /tmp/firefox.tar.xz'
+  - update-alternatives --install /usr/bin/x-www-browser x-www-browser /usr/local/bin/firefox 70
+  - update-alternatives --set x-www-browser /usr/local/bin/firefox
