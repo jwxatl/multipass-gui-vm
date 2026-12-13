@@ -20,9 +20,11 @@ The script drives every step, prompting you where it needs you:
    a login token.
 5. Reads the RDP password from OpenBao, renders cloud-init, launches the Ubuntu
    VM (default 24.04, 2 CPU, 4G RAM, 20G disk) with a lightweight XFCE desktop + xrdp.
+6. Installs Tailscale inside the VM and joins it to your tailnet as its own
+   node (browser login), so it's reachable by MagicDNS from any device.
 
 Then connect from macOS with Microsoft Remote Desktop (the App Store app, now
-called "Windows App") to the IP it prints — user `ubuntu`, password from
+called "Windows App") to the address it prints — user `ubuntu`, password from
 OpenBao. (`multipass shell ubuntu-gui` works without any GUI client.)
 
 ## The only real prerequisites on a brand-new Mac
@@ -46,18 +48,18 @@ Store the RDP password once — use a token that can write:
 
 All overridable via environment variables:
 
-| Variable     | Default               | Purpose                        |
-|--------------|-----------------------|--------------------------------|
-| VM_NAME      | ubuntu-gui            | Multipass instance name        |
-| IMAGE        | 24.04                 | Ubuntu image (also `lts`)      |
-| VM_CPUS      | 2                     | vCPUs                          |
-| VM_MEM       | 4G                    | Memory                         |
-| VM_DISK      | 20G                   | Disk size                      |
-| BAO_ADDR     | http://127.0.0.1:8200 | OpenBao address                |
-| SECRET_PATH  | secret/vm-template    | KV v2 secret path              |
-| SECRET_KEY   | pw                    | Key holding the RDP password   |
-| AUTO_INSTALL | 1                     | Auto-install missing tools     |
-| ADVERTISE_ROUTE | 1                   | Advertise VM subnet as a Tailscale route |
+| Variable       | Default               | Purpose                                      |
+|----------------|-----------------------|----------------------------------------------|
+| VM_NAME        | ubuntu-gui            | Multipass instance name (also its MagicDNS name) |
+| IMAGE          | 24.04                 | Ubuntu image (also `lts`)                    |
+| VM_CPUS        | 2                     | vCPUs                                        |
+| VM_MEM         | 4G                    | Memory                                       |
+| VM_DISK        | 20G                   | Disk size                                    |
+| BAO_ADDR       | http://127.0.0.1:8200 | OpenBao address                              |
+| SECRET_PATH    | secret/vm-template    | KV v2 secret path                            |
+| SECRET_KEY     | pw                    | Key holding the RDP password                 |
+| AUTO_INSTALL   | 1                     | Auto-install missing tools                   |
+| TAILSCALE_JOIN | 1                     | Install Tailscale in the VM and join the tailnet |
 
 Example:
 
@@ -65,20 +67,21 @@ Example:
 
 ## Connecting
 
-    multipass info ubuntu-gui    # shows the IPv4 address
+    multipass info ubuntu-gui    # shows the local IPv4 address (from the Mac)
 
-Open Microsoft Remote Desktop -> add PC -> enter the IP -> user `ubuntu` ->
-password from OpenBao.
+Open Microsoft Remote Desktop -> add PC -> enter the address -> user `ubuntu` ->
+password from OpenBao. From the Mac itself the local IP works; from any other
+machine use the VM's tailnet name (see below).
 
 ## Tailnet access (SSH/RDP from other machines)
 
-setup.sh advertises the VM's subnet as a Tailscale route (set
-ADVERTISE_ROUTE=0 to skip). One-time: approve the route in the Tailscale admin
-console, and enable --accept-routes on the client devices. Then from any
-machine on your tailnet:
+setup.sh installs Tailscale inside the VM and joins it to your tailnet as its
+own node (browser login; set TAILSCALE_JOIN=0 to skip). No subnet routing —
+macOS can't forward to Multipass's vmnet bridge, so the VM being its own node
+is the reliable path. From any device on your tailnet:
 
-    ssh ubuntu@<vm-ip>
-    # or RDP to <vm-ip>:3389
+    ssh ubuntu@ubuntu-gui
+    # or RDP to ubuntu-gui:3389  (user ubuntu, password from OpenBao)
 
 ## Teardown
 

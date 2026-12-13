@@ -34,9 +34,10 @@ SECRET_KEY="${SECRET_KEY:-pw}"
 # Set AUTO_INSTALL=0 to skip auto-installing missing tools (they must exist).
 AUTO_INSTALL="${AUTO_INSTALL:-1}"
 
-# Advertise the VM's subnet as a Tailscale route so it's reachable from your
-# whole tailnet (SSH + RDP). Set ADVERTISE_ROUTE=0 to skip.
-ADVERTISE_ROUTE="${ADVERTISE_ROUTE:-1}"
+# Install Tailscale inside the VM and join it to your tailnet as its own node
+# (reachable by MagicDNS from any device on the tailnet — no subnet routing).
+# Set TAILSCALE_JOIN=0 to skip.
+TAILSCALE_JOIN="${TAILSCALE_JOIN:-1}"
 
 # cloud-init template: used from alongside this script when present; fetched
 # from the repo only when running the script standalone (no local file).
@@ -130,6 +131,68 @@ ensure_tailscale() {
   die "Timed out waiting for Tailscale login. Run 'tailscale up' manually, then re-run."
 }
 
+# --- Tailscale inside the VM ---------------------------------------------
+# Join the VM to your tailnet as its own node so it's reachable from any
+# device on the tailnet by MagicDNS (RDP/SSH). macOS subnet routing does NOT
+# forward to Multipass's vmnet bridge (Tailscale issue #22938), so this is the
+# reliable path.
+join_vm_tailscale() {
+  [ "$TAILSCALE_JOIN" = "1" ] || { echo "Skipping Tailscale-in-VM (TAILSCALE_JOIN=0)."; return 0; }
+
+  local TS_URL TS_IP TS_DNS i
+  echo
+  echo "Installing Tailscale inside '$VM_NAME' ..."
+  multipass exec "$VM_NAME" -- bash -c 'sudo curl -fsSL https://pkgs.tailscale.com/stable/ubuntu/noble.noarmor.gpg -o /usr/share/keyrings/tailscale-archive-keyring.gpg && sudo curl -fsSL https://pkgs.tailscale.com/stable/ubuntu/noble.tailscale-keyring.list -o /etc/apt/sources.list.d/tailscale.list && sudo apt-get update -qq && sudo apt-get install -y tailscale' \
+    || die "failed to install Tailscale in the VM"
+
+  # Start the login in the background; tailscaled persists the identity once
+  # authenticated, so this process can exit on its own.
+  multipass exec "$VM_NAME" -- bash -c 'sudo nohup tailscale up >/tmp/ts-up.log 2>&1 &' || true
+
+  for i in $(seq 1 30); do
+    TS_URL="$(multipass exec "$VM_NAME" -- sudo tailscale status --json 2>/dev/null | jq -r '.AuthURL // empty' 2>/dev/null)"
+    [ -n "$TS_URL" ] && break
+    sleep 1
+  done
+
+  echo
+  if [ -n "$TS_URL" ]; then
+    echo "Add '$VM_NAME' to your tailnet — open this URL in a browser and log in:"
+    echo "    $TS_URL"
+  else
+    echo "Run this in another terminal and open the printed URL to log in:"
+    echo "    multipass exec $VM_NAME -- sudo tailscale up"
+  fi
+  echo
+  echo "Waiting for you to authenticate ..."
+  for i in $(seq 1 300); do
+    if multipass exec "$VM_NAME" -- sudo tailscale status --json 2>/dev/null \
+         | jq -e '.BackendState == "Running"' >/dev/null 2>&1; then
+      break
+    fi
+    sleep 2
+  done
+
+  if ! multipass exec "$VM_NAME" -- sudo tailscale status --json 2>/dev/null \
+         | jq -e '.BackendState == "Running"' >/dev/null 2>&1; then
+    echo "WARNING: Tailscale login in the VM did not complete. Finish it manually:"
+    echo "  multipass exec $VM_NAME -- sudo tailscale up"
+    return 0
+  fi
+
+  TS_DNS="$(multipass exec "$VM_NAME" -- sudo tailscale status --json 2>/dev/null | jq -r '.Self.DNSName // empty' 2>/dev/null)"
+  TS_DNS="${TS_DNS%.}"
+  TS_IP="$(multipass exec "$VM_NAME" -- sudo tailscale ip -4 2>/dev/null | head -1)"
+
+  echo
+  echo "Tailscale: '$VM_NAME' is on your tailnet."
+  [ -n "$TS_DNS" ] && echo "  Address:  $TS_DNS"
+  [ -n "$TS_IP" ]  && echo "  IP:       $TS_IP"
+  echo "  From any device on your tailnet:"
+  echo "    RDP:  ${TS_DNS:-$VM_NAME}:3389   (user 'ubuntu', password from OpenBao)"
+  echo "    SSH:  ssh ubuntu@${TS_DNS:-$VM_NAME}"
+}
+
 # --- OpenBao address -----------------------------------------------------
 resolve_bao_addr() {
   if curl -fsS -m 5 "$BAO_ADDR/v1/sys/health" >/dev/null 2>&1; then
@@ -213,22 +276,5 @@ echo "Connect with Microsoft Remote Desktop (or 'Windows App') to: $IP"
 echo "  Username: ubuntu"
 echo "  Password: (value in OpenBao at $SECRET_PATH / $SECRET_KEY)"
 
-# --- Tailscale subnet route (reach the VM from the whole tailnet) --------
-if [ "$ADVERTISE_ROUTE" = "1" ] && [ "$IP" != "unknown" ]; then
-  SUBNET="$(printf '%s' "$IP" | awk -F. '{printf "%d.%d.%d.0/24", $1, $2, $3}')"
-  echo
-  echo "Advertising Tailscale subnet route $SUBNET ..."
-  if tailscale set --advertise-routes="$SUBNET" >/dev/null 2>&1; then
-    echo "  Route advertised. One-time steps:"
-    echo "  1. Approve $SUBNET for this machine in the Tailscale admin console"
-    echo "     (or enable auto-approve for the subnet)."
-    echo "  2. On each client device: tailscale up --accept-routes"
-  else
-    echo "  Could not advertise automatically. Run manually:"
-    echo "    tailscale set --advertise-routes=$SUBNET"
-  fi
-  echo
-  echo "From any machine on your tailnet (after the one-time steps):"
-  echo "  SSH:  ssh ubuntu@$IP"
-  echo "  RDP:  $IP:3389"
-fi
+# --- Tailscale in the VM (reach it from the whole tailnet) ---------------
+join_vm_tailscale
